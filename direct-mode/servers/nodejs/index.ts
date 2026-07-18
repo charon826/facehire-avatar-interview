@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+﻿import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { createServer } from 'node:http'
@@ -132,7 +132,7 @@ app.post('/session-token', async (req: Request<unknown, unknown, SessionTokenReq
     }
   }
 
-  if (dotenvMissing || missingKeys.length > 0 || placeholderKeys.length > 0) {
+  if (missingKeys.length > 0 || placeholderKeys.length > 0) {
     res.status(500).json(buildEnvError({
       missingEnvFile: dotenvMissing,
       missingKeys,
@@ -234,3 +234,4 @@ registerQwenProxy(server)
 server.listen(port, () => {
   console.log(`sdk token node server listening on :${port}`)
 })
+
