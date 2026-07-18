@@ -1,8 +1,13 @@
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import { createServer } from 'node:http'
 import cors from 'cors'
 import dotenv from 'dotenv'
 import express, { type Request, type Response } from 'express'
+import { registerQwenProxy } from './qwenProxy.js'
 
-const dotenvResult = dotenv.config()
+const dotenvResult = dotenv.config({ override: true })
 const dotenvMissing = Boolean((dotenvResult.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT')
 const envPlaceholderValues = new Set([
   'your_spatius_api_key',
@@ -196,7 +201,36 @@ app.post('/session-token', async (req: Request<unknown, unknown, SessionTokenReq
   }
 })
 
-const port = parseIntSafe(process.env.TOKEN_SERVER_PORT, 8090)
-app.listen(port, () => {
+const port = parseIntSafe(process.env.PORT ?? process.env.TOKEN_SERVER_PORT, 8090)
+
+const currentFile = fileURLToPath(import.meta.url)
+const currentDir = path.dirname(currentFile)
+const frontendDistDir = path.resolve(
+  currentDir,
+  '../../../clients/web/quickstart/dist',
+)
+
+if (existsSync(frontendDistDir)) {
+  app.use(express.static(frontendDistDir))
+
+  app.use((req, res, next) => {
+    if (req.method !== 'GET') {
+      next()
+      return
+    }
+
+    res.sendFile(path.join(frontendDistDir, 'index.html'))
+  })
+
+  console.log(`FaceHire frontend served from ${frontendDistDir}`)
+} else {
+  console.warn(`FaceHire frontend dist not found: ${frontendDistDir}`)
+}
+
+const server = createServer(app)
+
+registerQwenProxy(server)
+
+server.listen(port, () => {
   console.log(`sdk token node server listening on :${port}`)
 })

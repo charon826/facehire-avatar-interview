@@ -48,3 +48,13 @@
 .cursorindexingignore
 .claude/
 docs/superpowers/
+
+# FaceHire local secrets and generated files
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules/
+**/dist/
+*.backup-*
+*.backup.txt
+*.backup.txt
