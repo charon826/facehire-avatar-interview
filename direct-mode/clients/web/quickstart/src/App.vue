@@ -177,8 +177,30 @@ function selectAudioSource(source: AudioSource): void {
 }
 
 function formatAvatarError(error: unknown): string {
-  if (error instanceof Error) return error.message
-  return 'Failed to connect avatar'
+  console.error('[AvatarKit error]', error)
+
+  if (error instanceof Error) {
+    return error.message
+  }
+
+  if (error && typeof error === 'object') {
+    const value = error as {
+      code?: unknown
+      message?: unknown
+    }
+
+    const code =
+      typeof value.code === 'string' ? value.code : ''
+
+    const message =
+      typeof value.message === 'string' ? value.message : ''
+
+    if (code || message) {
+      return [code, message].filter(Boolean).join(': ')
+    }
+  }
+
+  return String(error || 'Failed to connect avatar')
 }
 
 function waitForAnimationChannel(controller: AvatarController): Promise<void> {
