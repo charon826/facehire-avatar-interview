@@ -461,6 +461,10 @@ async function beginInterview(): Promise<void> {
     status.value = '请先填写目标岗位。'
     return
   }
+  if (currentInterview.value?.status === 'completed') {
+    status.value = '正在重建数字人会话……'
+    await resetInterviewConnections()
+  }
   reportVisible.value = false
   selectedHistory.value = null
   messages.value = []
@@ -576,7 +580,9 @@ async function finishInterview(): Promise<void> {
   }
 }
 
-function restartInterview(): void {
+async function restartInterview(): Promise<void> {
+  status.value = '正在重置数字人会话……'
+  await resetInterviewConnections()
   currentInterview.value = null
   selectedHistory.value = null
   messages.value = []
@@ -606,7 +612,10 @@ function formatDate(value: string): string {
 }
 
 async function dispose(): Promise<void> {
-  if (saveTimer) window.clearTimeout(saveTimer)
+  if (saveTimer) {
+    window.clearTimeout(saveTimer)
+    saveTimer = null
+  }
   recorder?.stop()
   realtimeClient?.close()
   avatarView?.controller.close()
@@ -614,6 +623,18 @@ async function dispose(): Promise<void> {
   recorder = null
   realtimeClient = null
   avatarView = null
+  pendingAvatarAudio = null
+  recording.value = false
+  responding.value = false
+  container.value?.replaceChildren()
+}
+
+async function resetInterviewConnections(): Promise<void> {
+  await dispose()
+  connectingAvatar.value = false
+  connectingRealtime.value = false
+  avatarStatus.value = '未连接'
+  realtimeStatus.value = '未连接'
 }
 
 onMounted(() => {
@@ -979,7 +1000,6 @@ onBeforeUnmount(() => {
             </div>
             <div class="report-actions no-print">
               <button @click="printReport">打印 / 导出 PDF</button>
-              <button class="primary" @click="historyReportOpen = false">返回历史记录</button>
             </div>
             <p class="report-disclaimer">本报告用于模拟面试训练，不应作为真实招聘录用的唯一依据。</p>
           </section>
