@@ -61,6 +61,7 @@ const selectedHistory = ref<InterviewRecord | null>(null)
 const historyLoading = ref(false)
 const reportLoading = ref(false)
 const resumeUploading = ref(false)
+const historyReportOpen = ref(false)
 const resumeName = ref('')
 const resumeText = ref('')
 const reportVisible = ref(false)
@@ -160,8 +161,11 @@ const readyToRecord = computed(
 const userAnswerCount = computed(
   () => messages.value.filter((message) => message.role === 'user').length,
 )
+const interviewIsActive = computed(
+  () => currentInterview.value?.status === 'in_progress',
+)
 const activeReport = computed(
-  () => selectedHistory.value?.report || currentInterview.value?.report || null,
+  () => currentInterview.value?.report || null,
 )
 const modelLabel = computed(() => {
   if (realtimeProvider === 'qwen') return 'Qwen Audio Realtime'
@@ -231,7 +235,7 @@ async function loadHistory(): Promise<void> {
 async function openHistory(record: InterviewSummary): Promise<void> {
   try {
     selectedHistory.value = await getInterview(backendBaseUrl, record.id, clientId)
-    reportVisible.value = true
+    historyReportOpen.value = false
   } catch (error) {
     status.value = error instanceof Error ? error.message : '记录详情加载失败'
   }
@@ -241,7 +245,10 @@ async function deleteHistory(record: InterviewSummary): Promise<void> {
   if (!window.confirm(`确定删除“${record.jobTitle}”的面试记录吗？`)) return
   try {
     await removeInterview(backendBaseUrl, record.id, clientId)
-    if (selectedHistory.value?.id === record.id) selectedHistory.value = null
+    if (selectedHistory.value?.id === record.id) {
+      selectedHistory.value = null
+      historyReportOpen.value = false
+    }
     await loadHistory()
   } catch (error) {
     status.value = error instanceof Error ? error.message : '删除记录失败'
@@ -581,6 +588,7 @@ function restartInterview(): void {
 
 function switchView(mode: ViewMode): void {
   viewMode.value = mode
+  historyReportOpen.value = false
   if (mode === 'history') void loadHistory()
 }
 
@@ -659,7 +667,7 @@ onBeforeUnmount(() => {
           v-for="option in interviewTypeOptions"
           :key="option.value"
           :class="{ active: interviewType === option.value }"
-          :disabled="Boolean(currentInterview)"
+          :disabled="interviewIsActive"
           @click="interviewType = option.value"
         >
           <span class="type-check">{{ interviewType === option.value ? '✓' : '' }}</span>
@@ -680,13 +688,13 @@ onBeforeUnmount(() => {
 
           <label class="field">
             <span>目标岗位</span>
-            <input v-model="jobTitle" :disabled="Boolean(currentInterview)" type="text" placeholder="例如：产品经理">
+            <input v-model="jobTitle" :disabled="interviewIsActive" type="text" placeholder="例如：产品经理">
           </label>
           <label class="field">
             <span>岗位描述 / JD</span>
             <textarea
               v-model="jobDescription"
-              :disabled="Boolean(currentInterview)"
+              :disabled="interviewIsActive"
               rows="5"
               placeholder="粘贴岗位职责与任职要求"
             />
@@ -700,13 +708,13 @@ onBeforeUnmount(() => {
             <div v-if="resumeName" class="resume-ready">
               <span class="file-icon">CV</span>
               <span><strong>{{ resumeName }}</strong><small>已提取 {{ resumeText.length }} 字符</small></span>
-              <button :disabled="Boolean(currentInterview)" @click="removeResume">移除</button>
+              <button :disabled="interviewIsActive" @click="removeResume">移除</button>
             </div>
             <label v-else class="upload-zone" :class="{ loading: resumeUploading }">
               <input
                 type="file"
                 accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
-                :disabled="resumeUploading || Boolean(currentInterview)"
+                :disabled="resumeUploading || interviewIsActive"
                 @change="handleResumeUpload"
               >
               <strong>{{ resumeUploading ? '正在解析…' : '上传简历' }}</strong>
@@ -716,10 +724,18 @@ onBeforeUnmount(() => {
 
           <button
             class="primary start-button"
-            :disabled="connectingAvatar || connectingRealtime || missingConfig.length > 0 || Boolean(currentInterview)"
+            :disabled="connectingAvatar || connectingRealtime || missingConfig.length > 0 || interviewIsActive"
             @click="beginInterview"
           >
-            {{ connectingAvatar || connectingRealtime ? '正在连接…' : currentInterview ? '面试进行中' : `开始${interviewTypeLabel(interviewType)}` }}
+            {{
+              connectingAvatar || connectingRealtime
+                ? '正在连接…'
+                : interviewIsActive
+                  ? '面试进行中'
+                  : currentInterview?.status === 'completed'
+                    ? `开始新的${interviewTypeLabel(interviewType)}`
+                    : `开始${interviewTypeLabel(interviewType)}`
+            }}
           </button>
           <div v-if="missingConfig.length" class="config-warning">
             缺少配置：{{ missingConfig.join('、') }}
@@ -812,7 +828,7 @@ onBeforeUnmount(() => {
         <div class="report-heading">
           <div>
             <p class="eyebrow">INTERVIEW REPORT</p>
-            <h2>{{ selectedHistory?.jobTitle || currentInterview?.jobTitle }} · {{ interviewTypeLabel(selectedHistory?.interviewType || currentInterview?.interviewType || interviewType) }}</h2>
+            <h2>{{ currentInterview?.jobTitle }} · {{ interviewTypeLabel(currentInterview?.interviewType || interviewType) }}</h2>
             <p>{{ activeReport.summary }}</p>
           </div>
           <div class="overall-score">
@@ -909,11 +925,64 @@ onBeforeUnmount(() => {
             <button
               v-if="selectedHistory.report"
               class="view-report-button"
-              @click="viewMode = 'interview'; reportVisible = true"
+              @click="historyReportOpen = true"
             >
               查看完整评分报告
             </button>
           </template>
+        </div>
+      </div>
+
+      <div
+        v-if="historyReportOpen && selectedHistory?.report"
+        class="history-report-modal"
+        @click.self="historyReportOpen = false"
+      >
+        <div class="history-report-dialog">
+          <button class="modal-close no-print" title="关闭报告" @click="historyReportOpen = false">×</button>
+          <section class="report-shell history-report print-area">
+            <div class="report-heading">
+              <div>
+                <p class="eyebrow">INTERVIEW REPORT</p>
+                <h2>{{ selectedHistory.jobTitle }} · {{ interviewTypeLabel(selectedHistory.interviewType) }}</h2>
+                <p>{{ selectedHistory.report.summary }}</p>
+              </div>
+              <div class="overall-score">
+                <strong>{{ selectedHistory.report.overallScore }}</strong>
+                <span>综合评分</span>
+                <small>{{ selectedHistory.report.engine === 'qwen' ? 'Qwen 证据化评分' : '基础评估' }}</small>
+              </div>
+            </div>
+
+            <div class="dimension-grid">
+              <article v-for="dimension in selectedHistory.report.dimensions" :key="dimension.key">
+                <div><strong>{{ dimension.label }}</strong><span>权重 {{ dimension.weight }}%</span><em>{{ dimension.score }}</em></div>
+                <div class="score-track"><i :style="{ width: `${dimension.score}%` }" /></div>
+                <p><b>证据：</b>{{ dimension.evidence }}</p>
+                <p><b>建议：</b>{{ dimension.feedback }}</p>
+              </article>
+            </div>
+
+            <div class="report-columns">
+              <article class="positive">
+                <h3>表现优势</h3>
+                <ul><li v-for="item in selectedHistory.report.strengths" :key="item">{{ item }}</li></ul>
+              </article>
+              <article class="risk">
+                <h3>待验证风险</h3>
+                <ul><li v-for="item in selectedHistory.report.risks" :key="item">{{ item }}</li></ul>
+              </article>
+              <article class="action">
+                <h3>下一步练习</h3>
+                <ul><li v-for="item in selectedHistory.report.suggestions" :key="item">{{ item }}</li></ul>
+              </article>
+            </div>
+            <div class="report-actions no-print">
+              <button @click="printReport">打印 / 导出 PDF</button>
+              <button class="primary" @click="historyReportOpen = false">返回历史记录</button>
+            </div>
+            <p class="report-disclaimer">本报告用于模拟面试训练，不应作为真实招聘录用的唯一依据。</p>
+          </section>
         </div>
       </div>
     </section>

@@ -136,6 +136,13 @@ function readOptionalString(value: unknown, maxLength: number): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : ''
 }
 
+function normalizeUploadedFileName(value: string): string {
+  if (!/[\u0080-\u00ff]/.test(value)) return value
+
+  const decoded = Buffer.from(value, 'latin1').toString('utf8')
+  return decoded.includes('\uFFFD') ? value : decoded
+}
+
 function readInterviewType(value: unknown): InterviewType {
   if (value === 'hr' || value === 'business' || value === 'pressure') {
     return value
@@ -195,8 +202,9 @@ app.post(
     }
 
     try {
+      const fileName = normalizeUploadedFileName(req.file.originalname)
       const text = await parseResume(
-        req.file.originalname,
+        fileName,
         req.file.mimetype,
         req.file.buffer,
       )
@@ -206,7 +214,7 @@ app.post(
       }
 
       res.json({
-        fileName: req.file.originalname,
+        fileName,
         text,
         characterCount: text.length,
       })
