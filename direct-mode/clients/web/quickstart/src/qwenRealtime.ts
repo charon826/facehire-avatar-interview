@@ -53,6 +53,9 @@ export class QwenRealtimeClient implements RealtimeClient {
             instructions: this.options.instructions,
             input_audio_format: 'pcm',
             output_audio_format: 'pcm',
+            input_audio_transcription: {
+              model: 'fun-asr',
+            },
             turn_detection: null,
           },
         })
@@ -154,6 +157,18 @@ export class QwenRealtimeClient implements RealtimeClient {
 
       case 'input_audio_buffer.committed':
         this.handlers.onInputCommitted?.()
+        break
+
+      case 'conversation.item.input_audio_transcription.delta':
+        if (typeof event.text === 'string') {
+          this.handlers.onUserTextDelta?.(event.text)
+        }
+        break
+
+      case 'conversation.item.input_audio_transcription.completed':
+        if (typeof event.transcript === 'string') {
+          this.handlers.onUserTextDone?.(event.transcript)
+        }
         break
 
       case 'response.created':

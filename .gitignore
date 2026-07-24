@@ -57,4 +57,5 @@ docs/superpowers/
 **/dist/
 *.backup-*
 *.backup.txt
+direct-mode/servers/nodejs/data/
 *.backup.txt

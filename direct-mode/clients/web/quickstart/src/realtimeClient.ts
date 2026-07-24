@@ -7,6 +7,8 @@ export interface RealtimeHandlers {
   onAudioDone?: () => void
   onAssistantTextDelta?: (delta: string) => void
   onAssistantTextDone?: () => void
+  onUserTextDelta?: (delta: string) => void
+  onUserTextDone?: (text: string) => void
   onInputCommitted?: () => void
 }
 

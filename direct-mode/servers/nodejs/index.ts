@@ -5,7 +5,24 @@ import { createServer } from 'node:http'
 import cors from 'cors'
 import dotenv from 'dotenv'
 import express, { type Request, type Response } from 'express'
+import multer from 'multer'
+import { randomUUID } from 'node:crypto'
 import { registerQwenProxy } from './qwenProxy.js'
+import {
+  attachReport,
+  deleteInterview,
+  getInterview,
+  listInterviews,
+  saveInterview,
+} from './interviewStore.js'
+import type {
+  InterviewInput,
+  InterviewMessage,
+  InterviewStatus,
+  InterviewType,
+} from './interviewTypes.js'
+import { parseResume } from './resumeParser.js'
+import { generateInterviewReport } from './scoring.js'
 
 const dotenvResult = dotenv.config({ override: true })
 const dotenvMissing = Boolean((dotenvResult.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT')
@@ -29,7 +46,15 @@ type SessionTokenRequestBody = {
 
 const app = express()
 app.use(cors())
-app.use(express.json())
+app.use(express.json({ limit: '2mb' }))
+
+const resumeUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 8 * 1024 * 1024,
+    files: 1,
+  },
+})
 
 function asRecord(value: unknown): JsonRecord | null {
   return value !== null && typeof value === 'object' ? (value as JsonRecord) : null
@@ -100,8 +125,168 @@ function buildEnvError(opts: {
   }
 }
 
+function readRequiredString(value: unknown, field: string, maxLength: number): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`${field}不能为空`)
+  }
+  return value.trim().slice(0, maxLength)
+}
+
+function readOptionalString(value: unknown, maxLength: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, maxLength) : ''
+}
+
+function readInterviewType(value: unknown): InterviewType {
+  if (value === 'hr' || value === 'business' || value === 'pressure') {
+    return value
+  }
+  throw new Error('interviewType必须为hr、business或pressure')
+}
+
+function readInterviewStatus(value: unknown): InterviewStatus {
+  return value === 'completed' ? 'completed' : 'in_progress'
+}
+
+function readMessages(value: unknown): InterviewMessage[] {
+  if (!Array.isArray(value)) return []
+
+  return value.slice(0, 100).flatMap((item) => {
+    const record = asRecord(item)
+    if (!record || (record.role !== 'user' && record.role !== 'assistant')) return []
+    const text = readOptionalString(record.text, 5_000)
+    if (!text) return []
+
+    return [{
+      id: readOptionalString(record.id, 100) || randomUUID(),
+      role: record.role,
+      text,
+      createdAt: readOptionalString(record.createdAt, 50) || new Date().toISOString(),
+    }]
+  })
+}
+
+function readInterviewInput(value: unknown): InterviewInput {
+  const record = asRecord(value)
+  if (!record) throw new Error('请求体格式错误')
+
+  return {
+    clientId: readRequiredString(record.clientId, 'clientId', 100),
+    jobTitle: readRequiredString(record.jobTitle, 'jobTitle', 120),
+    jobDescription: readOptionalString(record.jobDescription, 12_000),
+    interviewType: readInterviewType(record.interviewType),
+    resumeName: readOptionalString(record.resumeName, 255),
+    resumeText: readOptionalString(record.resumeText, 30_000),
+    messages: readMessages(record.messages),
+    status: readInterviewStatus(record.status),
+  }
+}
+
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok' })
+})
+
+app.post(
+  '/api/resumes/parse',
+  resumeUpload.single('resume'),
+  async (req: Request, res: Response) => {
+    if (!req.file) {
+      res.status(400).json({ error: '请选择简历文件' })
+      return
+    }
+
+    try {
+      const text = await parseResume(
+        req.file.originalname,
+        req.file.mimetype,
+        req.file.buffer,
+      )
+      if (!text) {
+        res.status(422).json({ error: '没有从简历中提取到可用文本' })
+        return
+      }
+
+      res.json({
+        fileName: req.file.originalname,
+        text,
+        characterCount: text.length,
+      })
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : '简历解析失败',
+      })
+    }
+  },
+)
+
+app.get('/api/interviews', async (req: Request, res: Response) => {
+  const clientId = readOptionalString(req.query.clientId, 100)
+  if (!clientId) {
+    res.status(400).json({ error: '缺少clientId' })
+    return
+  }
+
+  res.json({ interviews: await listInterviews(clientId) })
+})
+
+app.get('/api/interviews/:id', async (req: Request, res: Response) => {
+  const clientId = readOptionalString(req.query.clientId, 100)
+  const record = clientId
+    ? await getInterview(req.params.id, clientId)
+    : null
+
+  if (!record) {
+    res.status(404).json({ error: '面试记录不存在' })
+    return
+  }
+
+  res.json({ interview: record })
+})
+
+app.post('/api/interviews', async (req: Request, res: Response) => {
+  try {
+    const record = await saveInterview(readInterviewInput(req.body))
+    res.status(201).json({ interview: record })
+  } catch (error) {
+    res.status(400).json({
+      error: error instanceof Error ? error.message : '保存面试失败',
+    })
+  }
+})
+
+app.put('/api/interviews/:id', async (req: Request, res: Response) => {
+  try {
+    const record = await saveInterview(readInterviewInput(req.body), req.params.id)
+    res.json({ interview: record })
+  } catch (error) {
+    res.status(400).json({
+      error: error instanceof Error ? error.message : '更新面试失败',
+    })
+  }
+})
+
+app.post('/api/interviews/:id/report', async (req: Request, res: Response) => {
+  const clientId = readOptionalString(asRecord(req.body)?.clientId, 100)
+  const record = clientId
+    ? await getInterview(req.params.id, clientId)
+    : null
+
+  if (!record) {
+    res.status(404).json({ error: '面试记录不存在' })
+    return
+  }
+
+  const report = await generateInterviewReport(record)
+  const updated = await attachReport(record.id, clientId, report)
+  res.json({ interview: updated })
+})
+
+app.delete('/api/interviews/:id', async (req: Request, res: Response) => {
+  const clientId = readOptionalString(req.query.clientId, 100)
+  if (!clientId || !(await deleteInterview(req.params.id, clientId))) {
+    res.status(404).json({ error: '面试记录不存在' })
+    return
+  }
+  res.status(204).send()
 })
 
 app.post('/session-token', async (req: Request<unknown, unknown, SessionTokenRequestBody>, res: Response) => {
