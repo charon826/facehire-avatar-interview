@@ -598,6 +598,13 @@ function switchView(mode: ViewMode): void {
   if (mode === 'history') void loadHistory()
 }
 
+async function startNewInterviewFromHistory(): Promise<void> {
+  viewMode.value = 'interview'
+  historyReportOpen.value = false
+  await nextTick()
+  await restartInterview()
+}
+
 function printReport(): void {
   window.print()
 }
@@ -670,7 +677,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <template v-if="viewMode === 'interview'">
+    <div v-show="viewMode === 'interview'">
       <section class="hero">
         <div>
           <p class="eyebrow">REALTIME AI INTERVIEW</p>
@@ -888,12 +895,12 @@ onBeforeUnmount(() => {
         </div>
         <p class="report-disclaimer">本报告用于模拟面试训练，不应作为真实招聘录用的唯一依据。</p>
       </section>
-    </template>
+    </div>
 
-    <section v-else class="history-page">
+    <section v-show="viewMode === 'history'" class="history-page">
       <div class="page-heading">
         <div><p class="eyebrow">PRACTICE HISTORY</p><h1>历史面试记录</h1><p>查看每次练习的对话、评分和进步轨迹。</p></div>
-        <button class="primary" @click="switchView('interview')">开始新面试</button>
+        <button class="primary" @click="startNewInterviewFromHistory">开始新面试</button>
       </div>
       <div class="history-layout">
         <div class="history-list">
